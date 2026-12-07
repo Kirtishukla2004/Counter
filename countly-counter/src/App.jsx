@@ -1,7 +1,52 @@
 import { useEffect, useMemo, useState } from 'react';
 
 const STORAGE_KEY = 'countly-data-v1';
+const PROFILE_DB = 'countly-profile-v1';
+const PROFILE_STORE = 'images';
 const freshData = () => ({ total: 0, events: [] });
+
+function openProfileDatabase() {
+  return new Promise((resolve, reject) => {
+    if (!('indexedDB' in window)) return reject(new Error('Image storage is not available.'));
+    const request = indexedDB.open(PROFILE_DB, 1);
+    request.onupgradeneeded = () => request.result.createObjectStore(PROFILE_STORE);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function readProfileImage() {
+  const db = await openProfileDatabase();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(PROFILE_STORE, 'readonly').objectStore(PROFILE_STORE).get('profile');
+    request.onsuccess = () => resolve(request.result ?? null);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function saveProfileImage(image) {
+  const db = await openProfileDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(PROFILE_STORE, 'readwrite');
+    transaction.objectStore(PROFILE_STORE).put(image, 'profile');
+    transaction.oncomplete = resolve;
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
+async function prepareProfileImage(file) {
+  if (!file.type.startsWith('image/')) throw new Error('Choose an image file.');
+  if (typeof createImageBitmap !== 'function') return file;
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return new Promise((resolve) => canvas.toBlob((blob) => resolve(blob ?? file), 'image/webp', 0.82));
+}
 
 function todayKey() {
   const date = new Date();
@@ -38,7 +83,20 @@ function readData() {
 function App() {
   const [data, setData] = useState(readData);
   const [notice, setNotice] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState('');
   const today = todayKey();
+
+  useEffect(() => {
+    let active = true;
+    readProfileImage().then((image) => {
+      if (active && image) setAvatarUrl(URL.createObjectURL(image));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => () => {
+    if (avatarUrl) URL.revokeObjectURL(avatarUrl);
+  }, [avatarUrl]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
@@ -82,6 +140,23 @@ function App() {
     if (data.events.length && window.confirm('Clear your count and all saved history?')) setData(freshData());
   }
 
+  async function chooseProfileImage(event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    try {
+      const image = await prepareProfileImage(file);
+      await saveProfileImage(image);
+      setAvatarUrl(URL.createObjectURL(image));
+      setNotice('Profile photo updated');
+      window.setTimeout(() => setNotice(''), 1500);
+    } catch {
+      setNotice('Could not save that image');
+      window.setTimeout(() => setNotice(''), 1800);
+    }
+  }
+
   function dayName(value) {
     if (value === today) return 'Today';
     const yesterday = new Date();
@@ -103,7 +178,13 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <a className="brand" href="#" aria-label="Countly home"><span className="brand-mark">↗</span><span className="brand-name">count<span>ly</span></span></a>
-        <span className="header-note">Small steps add up.</span>
+        <div className="topbar-actions">
+          <span className="header-note">Small steps add up.</span>
+          <label className="profile-upload" title="Choose a profile photo">
+            <input className="profile-input" type="file" accept="image/*" onChange={chooseProfileImage} aria-label="Upload a profile photo from your device" />
+            {avatarUrl ? <img className="profile-photo" src={avatarUrl} alt="Your profile" /> : <span className="profile-placeholder" aria-hidden="true">+</span>}
+          </label>
+        </div>
       </header>
       <main className="main">
         <div className="eyebrow">Your personal counter</div>
