@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 const STORAGE_KEY = 'countly-data-v1';
+const MESSAGE_KEY = 'countly-tap-message-v1';
 const PROFILE_DB = 'countly-profile-v1';
 const PROFILE_STORE = 'images';
 const freshData = () => ({ total: 0, events: [] });
@@ -53,6 +54,14 @@ function todayKey() {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function readTapMessage() {
+  try {
+    return localStorage.getItem(MESSAGE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 function readData() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
@@ -84,6 +93,9 @@ function App() {
   const [data, setData] = useState(readData);
   const [notice, setNotice] = useState('');
   const [avatarUrl, setAvatarUrl] = useState('');
+  const [tapMessage, setTapMessage] = useState(readTapMessage);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [editingMessage, setEditingMessage] = useState(false);
   const today = todayKey();
 
   useEffect(() => {
@@ -132,7 +144,7 @@ function App() {
       }
       return { total: current.total + amount, events };
     });
-    setNotice(amount > 0 ? 'Added one' : 'Removed one');
+    setNotice(tapMessage);
     window.setTimeout(() => setNotice(''), 1100);
   }
 
@@ -149,12 +161,23 @@ function App() {
       const image = await prepareProfileImage(file);
       await saveProfileImage(image);
       setAvatarUrl(URL.createObjectURL(image));
-      setNotice('Profile photo updated');
-      window.setTimeout(() => setNotice(''), 1500);
     } catch {
-      setNotice('Could not save that image');
-      window.setTimeout(() => setNotice(''), 1800);
+      window.alert('Could not save that image. Please try another photo.');
     }
+  }
+
+  function saveTapMessage(event) {
+    event.preventDefault();
+    const nextMessage = messageDraft.trim();
+    try {
+      localStorage.setItem(MESSAGE_KEY, nextMessage);
+    } catch {
+      window.alert('Could not save your message in this browser.');
+      return;
+    }
+    setTapMessage(nextMessage);
+    setNotice('');
+    setEditingMessage(false);
   }
 
   function dayName(value) {
@@ -178,18 +201,15 @@ function App() {
     <div className="shell">
       <header className="topbar">
         <a className="brand" href="#" aria-label="Countly home"><span className="brand-mark">↗</span><span className="brand-name">count<span>ly</span></span></a>
-        <div className="topbar-actions">
-          <span className="header-note">Small steps add up.</span>
-          <label className="profile-upload" title="Choose a profile photo">
-            <input className="profile-input" type="file" accept="image/*" onChange={chooseProfileImage} aria-label="Upload a profile photo from your device" />
-            {avatarUrl ? <img className="profile-photo" src={avatarUrl} alt="Your profile" /> : <span className="profile-placeholder" aria-hidden="true">+</span>}
-          </label>
-        </div>
+        <span className="header-note">Small steps add up.</span>
       </header>
       <main className="main">
         <div className="eyebrow">Your personal counter</div>
         <h1 className="title">Keep your momentum.</h1>
-        <p className="subtitle">One little count at a time. Your progress stays right here.</p>
+        <label className="profile-upload profile-upload-large" title="Choose or change your photo">
+          <input className="profile-input" type="file" accept="image/*" onChange={chooseProfileImage} aria-label="Choose or change your profile photo" />
+          {avatarUrl ? <img className="profile-photo" src={avatarUrl} alt="Your profile" /> : <span className="profile-placeholder" aria-hidden="true">+</span>}
+        </label>
 
         <section className="counter-card" aria-label="Counter">
           <div className="counter-top">
@@ -202,7 +222,18 @@ function App() {
             <button className="control minus" onClick={() => change(-1)} aria-label="Decrease count by one"><span className="symbol">−</span><span>One</span></button>
             <button className="control plus" onClick={() => change(1)} aria-label="Increase count by one"><span className="symbol">+</span><span>Add one</span></button>
           </div>
-          <div className="counter-foot" aria-live="polite">{notice || 'Every tap is saved automatically'}</div>
+          <div className="counter-foot" aria-live="polite">
+            {editingMessage ? (
+              <form className="message-form" onSubmit={saveTapMessage}>
+                <input autoFocus maxLength={80} value={messageDraft} onChange={(event) => setMessageDraft(event.target.value)} placeholder="Write your message" aria-label="Message to show after each tap" />
+                <button type="submit">Save</button>
+              </form>
+            ) : (
+              <button className="message-display" onClick={() => { setMessageDraft(tapMessage); setEditingMessage(true); }} title="Tap to write or change your message">
+                {notice || tapMessage || 'Tap to write your message'}
+              </button>
+            )}
+          </div>
         </section>
 
         <section className="stats" aria-label="Progress summary">
