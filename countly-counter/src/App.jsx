@@ -11,7 +11,24 @@ function todayKey() {
 function readData() {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (saved && Number.isFinite(saved.total) && Array.isArray(saved.events)) return saved;
+    if (saved && Number.isFinite(saved.total) && Array.isArray(saved.events)) {
+      // Keep the existing storage key and total, but collapse old per-tap
+      // records into at most one increase and one decrease per day.
+      const byDay = new Map();
+      saved.events.forEach((event) => {
+        if (!event || typeof event.date !== 'string' || !Number.isFinite(event.amount)) return;
+        const day = byDay.get(event.date) ?? { plus: 0, minus: 0 };
+        if (event.amount > 0) day.plus += event.amount;
+        else if (event.amount < 0) day.minus += event.amount;
+        byDay.set(event.date, day);
+      });
+      const events = [];
+      byDay.forEach((day, date) => {
+        if (day.plus) events.push({ id: `plus-${date}`, date, amount: day.plus });
+        if (day.minus) events.push({ id: `minus-${date}`, date, amount: -day.minus });
+      });
+      return { total: saved.total, events };
+    }
   } catch {
     // Start fresh if local storage is unavailable or contains invalid data.
   }
@@ -46,15 +63,17 @@ function App() {
   const weekNet = data.events.filter((event) => event.date >= weekStart).reduce((sum, event) => sum + event.amount, 0);
 
   function change(amount) {
-    setData((current) => ({
-      total: current.total + amount,
-      events: [...current.events, {
-        id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
-        date: today,
-        amount,
-        time: new Date().toISOString(),
-      }],
-    }));
+    setData((current) => {
+      const sign = amount > 0 ? 1 : -1;
+      const events = [...current.events];
+      const existingIndex = events.findIndex((event) => event.date === today && Math.sign(event.amount) === sign);
+      if (existingIndex >= 0) {
+        events[existingIndex] = { ...events[existingIndex], amount: events[existingIndex].amount + amount };
+      } else {
+        events.push({ id: `${sign > 0 ? 'plus' : 'minus'}-${today}`, date: today, amount });
+      }
+      return { total: current.total + amount, events };
+    });
     setNotice(amount > 0 ? 'Added one' : 'Removed one');
     window.setTimeout(() => setNotice(''), 1100);
   }
