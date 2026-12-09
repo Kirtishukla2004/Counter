@@ -4,7 +4,8 @@ const STORAGE_KEY = 'countly-data-v1';
 const MESSAGE_KEY = 'countly-tap-message-v1';
 const PROFILE_DB = 'countly-profile-v1';
 const PROFILE_STORE = 'images';
-const freshData = () => ({ total: 0, events: [] });
+const HISTORY_RESET_INTERVAL = 50000;
+const freshData = () => ({ total: 0, events: [], nextHistoryReset: HISTORY_RESET_INTERVAL });
 
 function openProfileDatabase() {
   return new Promise((resolve, reject) => {
@@ -81,7 +82,10 @@ function readData() {
         if (day.plus) events.push({ id: `plus-${date}`, date, amount: day.plus });
         if (day.minus) events.push({ id: `minus-${date}`, date, amount: -day.minus });
       });
-      return { total: saved.total, events };
+      const nextHistoryReset = Number.isSafeInteger(saved.nextHistoryReset) && saved.nextHistoryReset > saved.total
+        ? saved.nextHistoryReset
+        : (Math.floor(Math.max(saved.total, 0) / HISTORY_RESET_INTERVAL) + 1) * HISTORY_RESET_INTERVAL;
+      return { total: saved.total, events, nextHistoryReset };
     }
   } catch {
     // Start fresh if local storage is unavailable or contains invalid data.
@@ -134,6 +138,14 @@ function App() {
 
   function change(amount) {
     setData((current) => {
+      let nextHistoryReset = current.nextHistoryReset ?? HISTORY_RESET_INTERVAL;
+      if (nextHistoryReset <= current.total) {
+        nextHistoryReset = (Math.floor(Math.max(current.total, 0) / HISTORY_RESET_INTERVAL) + 1) * HISTORY_RESET_INTERVAL;
+      }
+      const total = current.total + amount;
+      if (amount > 0 && total >= nextHistoryReset) {
+        return { total, events: [], nextHistoryReset: nextHistoryReset + HISTORY_RESET_INTERVAL };
+      }
       const sign = amount > 0 ? 1 : -1;
       const events = [...current.events];
       const existingIndex = events.findIndex((event) => event.date === today && Math.sign(event.amount) === sign);
@@ -142,7 +154,7 @@ function App() {
       } else {
         events.push({ id: `${sign > 0 ? 'plus' : 'minus'}-${today}`, date: today, amount });
       }
-      return { total: current.total + amount, events };
+      return { total, events, nextHistoryReset };
     });
     setNotice(tapMessage);
     window.setTimeout(() => setNotice(''), 1100);
