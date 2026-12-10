@@ -249,7 +249,6 @@ function App() {
         <span className="header-note">Small steps add up.</span>
       </header>
       <main className="main">
-        <h1 className="title">Keep your momentum.</h1>
         <label className="profile-upload profile-upload-large" title="Choose or change your photo">
           <input className="profile-input" type="file" accept="image/*" onChange={chooseProfileImage} aria-label="Choose or change your profile photo" />
           {avatarUrl ? <img className="profile-photo" src={avatarUrl} alt="Your profile" /> : <span className="profile-placeholder" aria-hidden="true">+</span>}
