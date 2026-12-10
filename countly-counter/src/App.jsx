@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 const STORAGE_KEY = 'countly-data-v1';
+const TOTAL_STORAGE_KEY = 'countly-total-v1';
 const MESSAGE_KEY = 'countly-tap-message-v1';
 const PROFILE_DB = 'countly-profile-v1';
 const PROFILE_STORE = 'images';
@@ -65,7 +66,11 @@ function readTapMessage() {
 
 function readData() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const saved = raw ? JSON.parse(raw) : null;
+    const savedTotal = localStorage.getItem(TOTAL_STORAGE_KEY);
+    const snapshotTotal = savedTotal !== null && savedTotal !== '' ? Number(savedTotal) : null;
+    const totalFromSnapshot = Number.isFinite(snapshotTotal) ? snapshotTotal : null;
     if (saved && Number.isFinite(saved.total) && Array.isArray(saved.events)) {
       // Keep the existing storage key and total, but collapse old per-tap
       // records into at most one increase and one decrease per day.
@@ -77,15 +82,27 @@ function readData() {
         else if (event.amount < 0) day.minus += event.amount;
         byDay.set(event.date, day);
       });
+      const total = totalFromSnapshot ?? saved.total;
+      const rolledOverWhileSaving = totalFromSnapshot !== null
+        && Number.isSafeInteger(saved.nextHistoryReset)
+        && saved.total < saved.nextHistoryReset
+        && totalFromSnapshot >= saved.nextHistoryReset;
       const events = [];
       byDay.forEach((day, date) => {
         if (day.plus) events.push({ id: `plus-${date}`, date, amount: day.plus });
         if (day.minus) events.push({ id: `minus-${date}`, date, amount: -day.minus });
       });
-      const nextHistoryReset = Number.isSafeInteger(saved.nextHistoryReset) && saved.nextHistoryReset > saved.total
+      const nextHistoryReset = Number.isSafeInteger(saved.nextHistoryReset) && saved.nextHistoryReset > total
         ? saved.nextHistoryReset
-        : (Math.floor(Math.max(saved.total, 0) / HISTORY_RESET_INTERVAL) + 1) * HISTORY_RESET_INTERVAL;
-      return { total: saved.total, events, nextHistoryReset };
+        : (Math.floor(Math.max(total, 0) / HISTORY_RESET_INTERVAL) + 1) * HISTORY_RESET_INTERVAL;
+      return { total, events: rolledOverWhileSaving ? [] : events, nextHistoryReset };
+    }
+    if (totalFromSnapshot !== null) {
+      return {
+        total: totalFromSnapshot,
+        events: [],
+        nextHistoryReset: (Math.floor(Math.max(totalFromSnapshot, 0) / HISTORY_RESET_INTERVAL) + 1) * HISTORY_RESET_INTERVAL,
+      };
     }
   } catch {
     // Start fresh if local storage is unavailable or contains invalid data.
@@ -115,7 +132,23 @@ function App() {
   }, [avatarUrl]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    const serialized = JSON.stringify(data);
+    try {
+      // Save the total separately so it can be recovered if history hits a
+      // browser storage quota. Keep the existing full record for migration.
+      localStorage.setItem(TOTAL_STORAGE_KEY, String(data.total));
+      localStorage.setItem(STORAGE_KEY, serialized);
+    } catch {
+      try {
+        // Releasing the old, oversized history record makes room for the
+        // compact history and protects the separately saved total.
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.setItem(TOTAL_STORAGE_KEY, String(data.total));
+        localStorage.setItem(STORAGE_KEY, serialized);
+      } catch {
+        // readData can still restore the total snapshot if history cannot fit.
+      }
+    }
   }, [data]);
 
   const days = useMemo(() => {
